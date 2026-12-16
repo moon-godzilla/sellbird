@@ -62,6 +62,16 @@ FINGERPRINTS: dict[str, list[str]] = {
     "WooCommerce": [r"woocommerce", r"wc-ajax"],
     "BigCommerce": [r"cdn\d*\.bigcommerce\.com"],
 
+    # Staffing ATS (hosted job boards a staffing agency links from its site)
+    "Avionte": [r"myavionte\.com"],
+    "Bullhorn": [r"bullhornstaffing\.com"],
+    "JazzHR": [r"applytojob\.com"],
+    "Recruit CRM": [r"recruitcrm\.io"],
+    "JobDiva": [r"jobdiva\.com"],
+    "CEIPAL": [r"ceipal\.com"],
+    "Crelate": [r"crelate\.com"],
+    "Zenople": [r"zenople\.com"],
+
     # Hosting/infra hints
     "Cloudflare": [r"/cdn-cgi/"],
     "Vercel": [r"vercel\.app", r"x-vercel"],

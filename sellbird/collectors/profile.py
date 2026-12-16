@@ -96,6 +96,17 @@ TECH_FINGERPRINTS: dict[str, tuple[str, ...]] = {
     "Housecall Pro": (r"housecallpro",),
     "CallRail": (r"cdn\.callrail\.com",),
     "Stripe": (r"js\.stripe\.com",),
+    # Applicant tracking systems that staffing agencies link from their own
+    # site (the "Apply" or "Find a job" button). Hosted job-board domains
+    # only, so a mention of the vendor in a blog post doesn't count.
+    "Avionte": (r"myavionte\.com",),
+    "Bullhorn": (r"bullhornstaffing\.com",),
+    "JazzHR": (r"applytojob\.com",),
+    "Recruit CRM": (r"recruitcrm\.io",),
+    "JobDiva": (r"jobdiva\.com",),
+    "CEIPAL": (r"ceipal\.com",),
+    "Crelate": (r"crelate\.com",),
+    "Zenople": (r"zenople\.com",),
 }
 
 GOOGLE_ADS = (r"googleadservices\.com", r"gtag/js\?id=AW-", r"google_conversion",

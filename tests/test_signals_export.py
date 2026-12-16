@@ -24,6 +24,11 @@ async def state():
 # ── tech detection ──
 
 
+def test_detect_tech_finds_staffing_ats():
+    html = '<a href="https://acme.bullhornstaffing.com/jobs">Find a job</a>'
+    assert "Bullhorn" in detect_tech(html)
+
+
 def test_detect_tech_matches_known_fingerprints():
     html = """
     <html><head>

@@ -1090,6 +1090,15 @@ class OpenStreetMap(DiscoveryProvider):
 
     # A friendly term maps to the OSM tags that actually carry those businesses.
     TAG_MAP = {
+        # Staffing and recruiting agencies. First, so "restaurant staffing
+        # agency" lands on the agency, not on every restaurant in town.
+        "staffing": ['office=employment_agency'],
+        "employment agenc": ['office=employment_agency'],
+        "temp agenc": ['office=employment_agency'],
+        "recruiting agenc": ['office=employment_agency'],
+        "recruitment agenc": ['office=employment_agency'],
+        "agencia de empleo": ['office=employment_agency'],
+        "agencia de personal": ['office=employment_agency'],
         "roof": ['craft=roofer', 'shop=roofing'],
         "plumb": ['craft=plumber'],
         "hvac": ['craft=hvac'],
