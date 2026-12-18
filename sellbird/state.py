@@ -691,6 +691,15 @@ MIGRATIONS: list[str] = [
       status TEXT DEFAULT '', verifier TEXT DEFAULT '', result TEXT DEFAULT '',
       verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
     """,
+    # ── v25: the company brief ──
+    # A short summary of each company, read off its own site, every field
+    # with the page it came from. One row per company; writing it again
+    # replaces the row and counts one more analysis (version).
+    """
+    CREATE TABLE IF NOT EXISTS company_briefs (company_id TEXT PRIMARY KEY,
+      brief TEXT DEFAULT '{}', sources TEXT DEFAULT '[]', version INTEGER DEFAULT 1,
+      model TEXT DEFAULT '', analyzed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -2995,6 +3004,70 @@ class StateManager:
                     for row in await cursor.fetchall():
                         out[row["email"]] = dict(row)
         return out
+
+    async def save_company_brief(self, company_id: str, brief: dict,
+                                 sources: list[str], model: str = "") -> int:
+        """Store a company's brief; return its analysis version (1 for the
+        first, one more each time it is written again)."""
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO company_briefs (company_id, brief, sources, version, model, analyzed_at)
+                   VALUES (?, ?, ?, 1, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(company_id) DO UPDATE SET brief = excluded.brief,
+                     sources = excluded.sources, model = excluded.model,
+                     version = company_briefs.version + 1,
+                     analyzed_at = excluded.analyzed_at""",
+                (company_id, json.dumps(brief), json.dumps(list(sources)), model or ""),
+            )
+            await db.commit()
+            async with db.execute(
+                "SELECT version FROM company_briefs WHERE company_id = ?", (company_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        return int(row[0]) if row else 1
+
+    async def get_company_brief(self, company_id: str) -> dict | None:
+        """{"brief", "sources", "version", "model", "analyzed_at"}, or None."""
+        if not company_id:
+            return None
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM company_briefs WHERE company_id = ?", (company_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        for key, empty in (("brief", {}), ("sources", [])):
+            try:
+                out[key] = json.loads(out.get(key) or "null") or empty
+            except (TypeError, ValueError):
+                out[key] = empty
+        return out
+
+    async def companies_needing_brief(self, limit: int = 20, stale_days: int = 90,
+                                      only_with_contacts: bool = True) -> list[dict]:
+        """Companies with a website and no brief, or a brief older than
+        ``stale_days``. By default only those with someone Sellbird could
+        email (a verified or catch-all address): a brief costs a Claude
+        call, so it is spent on companies about to be written to."""
+        contacts = (
+            " AND EXISTS (SELECT 1 FROM prospects p WHERE p.company_id = c.id"
+            " AND p.email_status IN ('verified', 'risky'))" if only_with_contacts else "")
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                f"""SELECT c.* FROM companies c
+                    LEFT JOIN company_briefs b ON b.company_id = c.id
+                    WHERE COALESCE(c.domain, '') != ''
+                      AND (b.company_id IS NULL
+                           OR b.analyzed_at < datetime('now', ?)){contacts}
+                    ORDER BY b.analyzed_at IS NOT NULL, b.analyzed_at, c.created_at
+                    LIMIT ?""",
+                (f"-{int(stale_days)} days", int(limit)),
+            ) as cursor:
+                return [dict(r) for r in await cursor.fetchall()]
 
     async def rename_company(self, company_id: str, name: str):
         """Set a company's name, and the copy each of its prospects carries."""

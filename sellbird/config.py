@@ -289,6 +289,12 @@ class EmailChannelConfig(BaseModel):
     # Kill switch: pause all sending when bounces exceed this fraction of
     # sent mail (measured over the trailing sends). 0 disables the switch.
     max_bounce_rate: float = 0.05
+    # Before a first cold email, check the address again when its last
+    # verification is older than this many days, or has no recorded date.
+    # Company addresses die when people leave, and a bounce costs the sending
+    # domain. Uses the same verifiers as finding (Reoon, ZeroBounce, Hunter,
+    # SMTP). 0 turns the re-check off. Follow-ups and replies aren't re-checked.
+    reverify_after_days: int = Field(default=30, ge=0)
     # false = a campaign stages only its first email. Follow-ups (steps 2 and
     # 3) are not prepared, so none can go out to someone who never answered;
     # a reply is still read and answered as usual. Gmail/Microsoft/SMTP only.
@@ -789,6 +795,30 @@ class WriterConfig(BaseModel):
         return v.strip() if isinstance(v, str) else v
 
 
+class BriefConfig(BaseModel):
+    """The company brief: a short, sourced summary of each company, read
+    off its own site by Claude, that the Writer uses to personalize.
+
+    Off by default because each brief is one Claude call. When on, a brief
+    is written just before the first email to someone at a company that
+    has none (or only a stale one), so only companies about to be emailed
+    are analysed. `sellbird brief` writes them in a batch.
+    """
+    enabled: bool = False
+    # The categories a company's work may be filed under, and the kinds of
+    # client it serves, as the CRM shows them. Claude picks only from these
+    # lists (anything else becomes "Other"); empty lists leave the field out.
+    sectors: list[str] = []
+    client_types: list[str] = []
+    # For employers: how job seekers apply (e.g. "Web Form", "ATS", "Text",
+    # "Phone", "App"). Empty leaves the field out.
+    apply_channels: list[str] = []
+    # A brief older than this is written again (a new analysis version).
+    stale_days: int = Field(default=90, ge=1)
+    # Pages read per company, the homepage included.
+    max_pages: int = Field(default=6, ge=1, le=10)
+
+
 # Long enough for a full house style with examples; anything bigger is
 # probably the wrong file and would crowd out the facts in every prompt.
 MAX_EMAIL_RULES_CHARS = 20_000
@@ -914,6 +944,7 @@ class SellbirdConfig(BaseModel):
     brain: BrainConfig = BrainConfig()
     compliance: ComplianceConfig = ComplianceConfig()
     writer: WriterConfig = WriterConfig()
+    brief: BriefConfig = BriefConfig()
     handoff: HandoffConfig = HandoffConfig()
     webhooks: list[WebhookConfig] = []
     texting: TextingConfig = TextingConfig()

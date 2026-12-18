@@ -773,6 +773,32 @@ async def verify_published_address(email: str, env=None) -> str:
     return status or "guess"
 
 
+async def reverify_address(email: str, env=None, state=None) -> Optional[str]:
+    """Check an address again before it is first emailed, and record the
+    verifier's answer. Returns the new grade (verified / risky / invalid),
+    or None when no verifier could tell, so the earlier grade stands.
+
+    An address whose domain no longer has a mail server is "invalid".
+    """
+    email = (email or "").strip().lower()
+    domain = email.partition("@")[2]
+    if not domain:
+        return "invalid"
+    mx_host = await get_mx_host(domain)
+    if not mx_host:
+        status, decided = "invalid", {"verifier": "dns", "result": "no_mx"}
+    else:
+        status, _ = await _verify_candidate(email, classify_mx(mx_host), env)
+        decided = _LAST_VERDICT.get()
+    if decided and status and state is not None and hasattr(state, "record_email_verification"):
+        try:
+            await state.record_email_verification(
+                email, status, decided["verifier"], decided["result"])
+        except Exception as e:
+            logger.debug(f"verification record failed for {domain}: {e}")
+    return status
+
+
 def _belongs_to_someone_else(candidate, pattern, person, domain, other_people, known_emails) -> bool:
     me = (_clean_name_part(person[0]), _clean_name_part(person[1]))
     for email, first, last in known_emails or []:

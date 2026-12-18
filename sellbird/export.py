@@ -27,6 +27,12 @@ CSV_COLUMNS = [
     "facebook_url", "instagram_url", "linkedin_company_url", "other_social_urls",
     "email_verifier", "email_verifier_result", "email_verified_at",
     "company_id", "prospect_id", "company_discovered_at",
+    # The company brief (brief.enabled): each value as the brief has it, and
+    # every page it was read from. Lists are joined with "; ".
+    "company_summary", "company_sectors", "company_markets_served", "company_milestones",
+    "company_client_types", "company_apply_channels", "company_spanish_website",
+    "company_year_founded", "company_years_in_business", "company_staff_size",
+    "company_brief_sources", "company_analyzed_at", "company_analysis_version",
 ]
 
 # Social platforms with a column of their own; the rest share other_social_urls.
@@ -92,6 +98,12 @@ async def collect_prospects(
 
     companies, socials = await _company_detail(
         state, {r.get("company_id") or "" for r in rows} - {""})
+    briefs: dict[str, dict] = {}
+    if hasattr(state, "get_company_brief"):
+        for company_id in companies:
+            record = await state.get_company_brief(company_id)
+            if record:
+                briefs[company_id] = record
     verifications = {}
     if hasattr(state, "email_verifications"):
         verifications = await state.email_verifications([r.get("email") or "" for r in rows])
@@ -130,8 +142,48 @@ async def collect_prospects(
             "company_id": r.get("company_id") or "",
             "prospect_id": r.get("id") or "",
             "company_discovered_at": company.get("created_at") or "",
+            **_brief_columns(briefs.get(r.get("company_id") or "")),
         })
     return out
+
+
+_BRIEF_COLUMNS = CSV_COLUMNS[CSV_COLUMNS.index("company_summary"):]
+
+
+def _brief_value(brief: dict, key: str) -> str:
+    value = (brief.get(key) or {}).get("value") if isinstance(brief.get(key), dict) else None
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return "; ".join(str(v) for v in value)
+    return str(value)
+
+
+def _brief_columns(record: dict | None) -> dict:
+    """The export's brief columns for one company (blank without a brief)."""
+    if not record:
+        return dict.fromkeys(_BRIEF_COLUMNS, "")
+    brief = record.get("brief") or {}
+    milestones = "; ".join(
+        (f"{m.get('date')}: " if m.get("date") else "") + f"{m.get('text')} ({m.get('source')})"
+        for m in brief.get("milestones") or [] if isinstance(m, dict) and m.get("text"))
+    return {
+        "company_summary": _brief_value(brief, "summary"),
+        "company_sectors": _brief_value(brief, "sectors"),
+        "company_markets_served": _brief_value(brief, "markets_served"),
+        "company_milestones": milestones,
+        "company_client_types": _brief_value(brief, "client_types"),
+        "company_apply_channels": _brief_value(brief, "apply_channels"),
+        "company_spanish_website": _brief_value(brief, "spanish_website"),
+        "company_year_founded": _brief_value(brief, "year_founded"),
+        "company_years_in_business": _brief_value(brief, "years_in_business"),
+        "company_staff_size": _brief_value(brief, "staff_size"),
+        "company_brief_sources": " ".join(record.get("sources") or []),
+        "company_analyzed_at": record.get("analyzed_at") or "",
+        "company_analysis_version": record.get("version") or "",
+    }
 
 
 async def _company_detail(state: StateManager, company_ids: set[str]
