@@ -3732,8 +3732,9 @@ _discovery_kind = "discover"   # or "profile": reading sites has no stop switch
 
 
 def _discovery_queries(body: dict, config):
-    from sellbird.collectors.discover import build_queries, preset_problem
+    from sellbird.collectors.discover import PROVIDERS, build_queries, preset_problem
 
+    provider = PROVIDERS.get(str(body.get("provider") or ""))
     preset = str(body.get("preset") or "")
     problem = preset_problem(preset, str(body.get("provider") or ""), config=config)
     if problem:
@@ -3744,6 +3745,7 @@ def _discovery_queries(body: dict, config):
         depth=int(body.get("depth") or 30),
         limit=int(body.get("limit") or 100),
         preset=preset,
+        categories=bool(provider and provider.supports_categories),
     )
 
 

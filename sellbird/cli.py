@@ -711,13 +711,15 @@ def cmd_discover(args):
             print(f"\n  {problem}\n")
             sys.exit(2)
         queries = build_queries(config, cities=cities,
-                                depth=args.depth, limit=args.limit, preset=preset)
+                                depth=args.depth, limit=args.limit, preset=preset,
+                                categories=provider.supports_categories)
 
         report = await run_discovery(state, config, args.provider, queries,
                                      max_spend=args.max_spend, dry_run=True)
         print(f"\n  {len(queries)} queries via {PROVIDERS[args.provider].label}")
         for q in queries[:8]:
-            print(f"    - {q.keyword()}" + ("" if q.coordinate else
+            print(f"    - {q.keyword()}" + (" (Google category)" if q.category else "")
+                  + ("" if q.coordinate else
                   "   (no coordinates — add icp.geo_coordinates for radius search)"))
         if len(queries) > 8:
             print(f"    ... and {len(queries) - 8} more")
@@ -746,6 +748,13 @@ def cmd_discover(args):
         # stop reading the block, and this is the line worth noticing.
         if r.get("excluded"):
             print(f"    {r['excluded']} skipped — on your do-not-contact list")
+        if r.get("off_icp"):
+            print(f"    {r['off_icp']} skipped — a word from icp.exclude_keywords "
+                  "in the name or category:")
+            for name in (r.get("off_icp_names") or [])[:40]:
+                print(f"      · {name}")
+            if r["off_icp"] > 40:
+                print(f"      ... and {r['off_icp'] - 40} more")
         print(f"    {r.get('observations', 0)} observations recorded")
         print(f"    actual cost: ${r.get('actual_cost', 0):.4f}")
         if r.get("stopped"):

@@ -1783,3 +1783,96 @@ async def test_osm_maps_food_and_drink_terms():
     assert provider._tags("esnaf lokantası") == ["amenity=restaurant"]
     assert provider._tags("meyhane") == ["amenity=restaurant", "amenity=bar"]
     assert provider._tags("kafe") == ["amenity=cafe"]
+
+
+# ── Google category search and off-ICP keywords ──
+
+
+def test_category_slug_and_label_round_trip():
+    assert D.category_slug("Employment agency") == "employment_agency"
+    assert D.category_slug("temp_agency") == "temp_agency"
+    assert D.category_slug("  ") == ""
+    assert D.category_label("employment_agency") == "Employment agency"
+
+
+def test_categories_replace_name_words_only_for_sources_that_can(config):
+    config.icp.industries = ["Staffing agency"]
+    config.icp.geography = ["Springfield, IL"]
+    config.icp.geo_coordinates = {"Springfield, IL": "39.78,-89.65,40"}
+    config.icp.listing_categories = ["Employment agency", "temp_agency", "employment_agency"]
+
+    by_category = D.build_queries(config, categories=True)
+    assert [(q.category, q.term) for q in by_category] == [
+        ("employment_agency", "Employment agency"), ("temp_agency", "Temp agency")]
+    assert all(q.coordinate == "39.78,-89.65,40" for q in by_category)
+
+    # A web-search source has no categories: the industry words stay.
+    by_words = D.build_queries(config)
+    assert [(q.term, q.category) for q in by_words] == [("Staffing agency", "")]
+
+
+def test_no_categories_configured_keeps_the_name_search(config):
+    config.icp.industries = ["Staffing agency"]
+    config.icp.geography = ["Springfield, IL"]
+    config.icp.listing_categories = []
+    assert [q.category for q in D.build_queries(config, categories=True)] == [""]
+
+
+@pytest.mark.asyncio
+async def test_listings_sends_the_category_not_the_title():
+    provider = D.DataForSEOListings()
+    sent = {}
+
+    def handler(request):
+        sent.update(json.loads(request.content)[0])
+        return httpx.Response(200, json=DFS_LISTINGS)
+
+    async with _client(handler) as client:
+        await provider.fetch(client, {"dataforseo_login": "u", "dataforseo_password": "p"},
+                             D.DiscoveryQuery(term="Employment agency", category="Employment agency",
+                                              location="Springfield, IL",
+                                              coordinate="39.78,-89.65,40"))
+    assert sent["categories"] == ["employment_agency"]
+    assert "title" not in sent
+    assert sent["location_coordinate"] == "39.78,-89.65,40"
+
+
+@pytest.mark.parametrize("name,category,word", [
+    ("Brightpath Nursing Staffing", "Employment agency", "nursing"),
+    ("Brightpath Nurses Agency", "Employment agency", "nurses"),
+    ("Sunny Home-Care Partners", "Employment agency", "home-care"),
+    ("Oak Talent", "Real estate agency", "real estate"),
+    ("Harbor Event Staff", "Employment agency", ""),
+    ("Careers Unlimited Staffing", "Temp agency", ""),   # "care" is not in "Careers"
+])
+def test_off_icp_words_match_whole_words(name, category, word):
+    matcher = D.off_icp_matcher(["nurse", "nursing", "home care", "care", "real estate"])
+    assert D.off_icp_word(biz(name=name, category=category), matcher) == word
+
+
+def test_no_exclude_keywords_matches_nothing():
+    assert D.off_icp_matcher([]) is None
+    assert D.off_icp_word(biz(name="Anything"), None) == ""
+
+
+@pytest.mark.asyncio
+async def test_off_icp_businesses_never_become_rows(state, config, register):
+    config._source_path = None
+    config.compliance.do_not_contact = []
+    config.icp.exclude_keywords = ["nursing", "nanny"]
+    register(FakeProvider([
+        [biz(name="Lakeside Nursing Staff", domain="lakeside-nursing.example"),
+         biz(name="Harbor Event Staff", domain="harbor-events.example"),
+         biz(name="Tiny Steps Nanny Agency", domain="tinysteps.example")],
+        # The same off-ICP agency found by a second search is counted once.
+        [biz(name="Lakeside Nursing Staff", domain="lakeside-nursing.example")],
+    ]))
+    report = await D.run_discovery(state, config, "fake", [
+        D.DiscoveryQuery(term="Employment agency"), D.DiscoveryQuery(term="Temp agency")])
+    assert report.off_icp == 2
+    assert report.off_icp_names == ["Lakeside Nursing Staff (nursing)",
+                                    "Tiny Steps Nanny Agency (nanny)"]
+    assert report.new_companies == 1
+    assert await state.company_exists("harbor-events.example")
+    assert not await state.company_exists("lakeside-nursing.example")
+    assert report.as_dict()["off_icp"] == 2

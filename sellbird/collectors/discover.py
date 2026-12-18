@@ -500,6 +500,9 @@ class DiscoveryProvider:
     # Geocode cities before the run (listings search a radius; the
     # DataForSEO rank providers search from a point).
     needs_coordinates: bool = False
+    # Can search by Google Business category (icp.listing_categories)
+    # rather than by words in the business's name.
+    supports_categories: bool = False
     # Rank signals this provider measures. For each one, a search that no
     # longer finds a business it found before records that, per phrase.
     rank_codes: tuple[str, ...] = ()
@@ -552,6 +555,7 @@ class DataForSEOListings(DiscoveryProvider):
     label = "DataForSEO Business Listings"
     kind = "listings"
     needs_coordinates = True
+    supports_categories = True
     blurb = ("Enumerate every business of a type within a radius, with phone, "
              "domain, rating and whether the listing is claimed. Best choice "
              "for local trades, clinics and contractors.")
@@ -584,7 +588,7 @@ class DataForSEOListings(DiscoveryProvider):
             "order_by": ["rating.votes_count,desc"],
         }
         if query.category:
-            payload["categories"] = [query.category]
+            payload["categories"] = [category_slug(query.category)]
         else:
             payload["title"] = query.term
         if query.coordinate:
@@ -1580,6 +1584,10 @@ class DiscoveryReport:
     # forbidden. Folding them together would hide a do-not-contact list that
     # has grown too broad inside a number nobody questions.
     excluded: int = 0
+    # Skipped for a word in icp.exclude_keywords. Kept with the names, so
+    # the operator can see what a keyword is costing them.
+    off_icp: int = 0
+    off_icp_names: list[str] = field(default_factory=list)
     new_companies: int = 0
     known_companies: int = 0
     observations: int = 0
@@ -1596,6 +1604,8 @@ class DiscoveryReport:
             "actual_cost": round(self.actual_cost, 4),
             "found": self.found, "junk": self.junk,
             "excluded": self.excluded,
+            "off_icp": self.off_icp,
+            "off_icp_names": self.off_icp_names,
             "new_companies": self.new_companies,
             "known_companies": self.known_companies,
             "observations": self.observations,
@@ -1707,14 +1717,60 @@ def preset_problem(preset: str, provider_key: str, config=None) -> str | None:
     return None
 
 
+def category_slug(category: str) -> str:
+    """"Employment agency" → "employment_agency", the form DataForSEO takes.
+
+    A slug passes through unchanged, so either spelling works in the config.
+    """
+    return re.sub(r"[^a-z0-9]+", "_", (category or "").strip().lower()).strip("_")
+
+
+def category_label(category: str) -> str:
+    """"employment_agency" → "Employment agency", for logs and phrases."""
+    text = re.sub(r"[_\s]+", " ", (category or "").strip())
+    return text[:1].upper() + text[1:].lower() if text else ""
+
+
+def off_icp_matcher(words) -> "re.Pattern | None":
+    """One pattern for icp.exclude_keywords, matched as whole words.
+
+    Whole words so that "care" doesn't drop "Careers Staffing"; plurals and
+    hyphenated forms ("nurses", "home-care") still match.
+    """
+    parts = []
+    for word in words or []:
+        tokens = [re.escape(t) for t in re.split(r"[\s\-]+", str(word).strip()) if t]
+        if tokens:
+            parts.append(r"[\s\-]+".join(tokens))
+    if not parts:
+        return None
+    return re.compile(r"(?<![a-z0-9])(?:" + "|".join(parts) + r")(?:s|es)?(?![a-z0-9])", re.I)
+
+
+def off_icp_word(biz: "Business", matcher) -> str:
+    """The exclude keyword that ``biz``'s name or category contains, or ""."""
+    if matcher is None:
+        return ""
+    for text in (biz.name, biz.category):
+        m = matcher.search(text or "")
+        if m:
+            return m.group(0).lower()
+    return ""
+
+
 def build_queries(config, cities: list[str] | None = None,
-                  depth: int = 30, limit: int = 100, preset: str = "") -> list[DiscoveryQuery]:
+                  depth: int = 30, limit: int = 100, preset: str = "",
+                  categories: bool = False) -> list[DiscoveryQuery]:
     """Turn the configured ICP into a concrete query list.
 
     One query per (industry or keyword variant x city). Coordinates come from
     ``icp.geo_coordinates`` when present, because listings providers need a
     radius, not a place name. A ``preset`` (PRESETS) rewrites each industry
     into its search; a non-local one only uses cities you pass.
+
+    ``categories`` is for a source that searches by Google Business category
+    (``supports_categories``): with ``icp.listing_categories`` set, each
+    category replaces the industry words, one query per category x city.
     """
     icp = config.icp
     terms = list(icp.industries) or [config.product.name]
@@ -1736,6 +1792,17 @@ def build_queries(config, cities: list[str] | None = None,
             v.strip() for t in terms for v in [t, *variants.get(t, [])] if v.strip()))
         places = cities if cities is not None else list(icp.geography) or [""]
     coords = getattr(icp, "geo_coordinates", {}) or {}
+
+    listing_categories = [c for c in (getattr(icp, "listing_categories", []) or [])
+                          if category_slug(c)]
+    if categories and listing_categories and not spec:
+        slugs = list(dict.fromkeys(category_slug(c) for c in listing_categories))
+        return [
+            DiscoveryQuery(term=category_label(slug), location=place, category=slug,
+                           depth=depth, limit=limit, coordinate=coords.get(place, ""))
+            for slug in slugs
+            for place in places
+        ]
 
     return [
         DiscoveryQuery(term=term, location=place, depth=depth, limit=limit,
@@ -1773,7 +1840,7 @@ async def run_discovery(
     if provider is None:
         raise ValueError(f"unknown discovery provider: {provider_key!r}")
 
-    queries = queries or build_queries(config)
+    queries = queries or build_queries(config, categories=provider.supports_categories)
     if provider.needs_coordinates:
         queries = await resolve_coordinates(state, queries)
     report = DiscoveryReport(provider=provider_key, queries=len(queries))
@@ -1817,6 +1884,8 @@ async def run_discovery(
     # re-reading it a few hundred times would turn a config lookup into I/O
     # inside the hot loop.
     do_not_contact = live_do_not_contact(config)
+    off_icp = off_icp_matcher(getattr(config.icp, "exclude_keywords", []))
+    off_icp_seen: set[str] = set()
 
     # Each business's base facts are written once per run; its ranks once per
     # (business, keyword), and again only if a repeat search ranks it better.
@@ -1879,6 +1948,17 @@ async def run_discovery(
                     # notices it by eye.
                     if do_not_contact_domain_match(biz.domain, do_not_contact):
                         report.excluded += 1
+                        continue
+                    word = off_icp_word(biz, off_icp)
+                    if word:
+                        # Once per business, however many searches found it.
+                        key = biz.identity() or biz.name
+                        if key not in off_icp_seen:
+                            off_icp_seen.add(key)
+                            report.off_icp += 1
+                            if len(report.off_icp_names) < 200:
+                                report.off_icp_names.append(
+                                    f"{biz.name or biz.domain} ({word})")
                         continue
                     ident = biz.identity()
                     if not ident:

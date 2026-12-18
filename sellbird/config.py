@@ -84,6 +84,17 @@ class ICPConfig(BaseModel):
     # Each variant runs in every city alongside the industry itself, so the
     # estimate grows with it. Empty → each industry is its own one search.
     keyword_variants: dict[str, list[str]] = {}
+    # Google Business categories to search instead of words in a business's
+    # name, for sources that can (DataForSEO Business Listings), e.g.
+    #   ["Employment agency", "Temp agency"]
+    # A name search for "staffing agency" misses agencies that don't say so
+    # in their name and catches anything that does. Empty → name search.
+    listing_categories: list[str] = []
+    # Words that, in a business's name or Google category, mean it isn't a
+    # fit (e.g. "nursing", "home care", "real estate"). Matched as whole
+    # words, any case. Such businesses are skipped before they are saved,
+    # and counted, so an over-broad list shows up in every run.
+    exclude_keywords: list[str] = []
 
 
 class WarmupConfig(BaseModel):
