@@ -20,6 +20,7 @@ Only ``verified`` (and optionally ``risky``) should ever be emailed.
 """
 
 import asyncio
+import contextvars
 import logging
 import os
 import random
@@ -651,6 +652,23 @@ async def detect_catch_all(domain: str) -> Optional[bool]:
     return None
 
 
+# Which verifier decided the last graded address, and what it answered.
+# Set by _verify_candidate for its caller in the same task (awaiting a
+# coroutine shares its context), so find_email can record it without the
+# verify path changing shape.
+_LAST_VERDICT: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
+    "sellbird_last_verdict", default=None)
+
+
+def _decided(verifier: str, verdict: Optional[dict], status: Optional[str]) -> None:
+    raw = ""
+    if isinstance(verdict, dict):
+        raw = str(verdict.get("status") or "")
+        if not raw and verdict.get("catch_all"):
+            raw = "catch_all"
+    _LAST_VERDICT.set({"verifier": verifier, "result": raw, "status": status or ""})
+
+
 def _status_from_verdict(verdict: dict) -> Optional[str]:
     """Map a provider verdict dict to our status, or None if inconclusive."""
     if verdict.get("catch_all"):
@@ -676,24 +694,26 @@ async def _verify_candidate(email: str, mx_type: str, env) -> tuple[Optional[str
     hunter_key = _hunter_api_key()
 
     catch_all_seen = False
+    _LAST_VERDICT.set(None)
 
     # Big providers: ZeroBounce first (its engine cracks their catch-alls),
     # then Reoon, then Hunter. SMTP is useless/misleading here.
     if mx_type in ("google", "microsoft", "gateway"):
         channels = []
         if zerobounce_key:
-            channels.append(lambda: verify_zerobounce(email, zerobounce_key))
+            channels.append(("zerobounce", lambda: verify_zerobounce(email, zerobounce_key)))
         if reoon_key:
-            channels.append(lambda: verify_reoon(email, reoon_key))
+            channels.append(("reoon", lambda: verify_reoon(email, reoon_key)))
         if hunter_key:
-            channels.append(lambda: verify_hunter(email, hunter_key))
-        for channel in channels:
+            channels.append(("hunter", lambda: verify_hunter(email, hunter_key)))
+        for name, channel in channels:
             verdict = await channel()
             if verdict is None:
                 continue
             if verdict.get("catch_all"):
                 catch_all_seen = True
             status = _status_from_verdict(verdict)
+            _decided(name, verdict, status)
             if status is not None:
                 return status, catch_all_seen
         return None, catch_all_seen
@@ -705,6 +725,7 @@ async def _verify_candidate(email: str, mx_type: str, env) -> tuple[Optional[str
             if verdict.get("catch_all"):
                 catch_all_seen = True
             status = _status_from_verdict(verdict)
+            _decided("reoon", verdict, status)
             if status is not None:
                 return status, catch_all_seen
 
@@ -712,9 +733,12 @@ async def _verify_candidate(email: str, mx_type: str, env) -> tuple[Optional[str
     if smtp is True:
         # Confirm it's not just a catch-all before trusting "verified".
         if await detect_catch_all(email.split("@")[1]) is True:
+            _decided("smtp", {"status": "catch_all"}, "risky")
             return "risky", True
+        _decided("smtp", {"status": "accepted"}, "verified")
         return "verified", catch_all_seen
     if smtp is False:
+        _decided("smtp", {"status": "rejected"}, "invalid")
         return "invalid", catch_all_seen
 
     if hunter_key:
@@ -723,6 +747,7 @@ async def _verify_candidate(email: str, mx_type: str, env) -> tuple[Optional[str
             if verdict.get("catch_all"):
                 catch_all_seen = True
             status = _status_from_verdict(verdict)
+            _decided("hunter", verdict, status)
             if status is not None:
                 return status, catch_all_seen
 
@@ -832,6 +857,14 @@ async def find_email(
         return EmailResult(email=candidate, status="guess", pattern=pattern, mx_type=mx_type)
 
     status, catch_all = await _verify_candidate(candidate, mx_type, env)
+
+    decided = _LAST_VERDICT.get()
+    if decided and state is not None and hasattr(state, "record_email_verification"):
+        try:
+            await state.record_email_verification(
+                candidate, status or "guess", decided["verifier"], decided["result"])
+        except Exception as e:
+            logger.debug(f"verification record failed for {domain}: {e}")
 
     if catch_all and state is not None:
         try:

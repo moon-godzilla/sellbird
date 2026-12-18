@@ -20,6 +20,10 @@ class Company(BaseModel):
     company_size: str = ""
     location: str = ""
     phone: str = ""
+    # The office's street address and postal code, as the listing gives them.
+    # Discovery used to read these and drop them; a mailed letter needs both.
+    address: str = ""
+    postal_code: str = ""
     source: str = ""          # how we found them: google_dork, linkedin, company_scrape
     source_url: str = ""      # specific URL where we found the info
     # Provider-stable identity ("dataforseo:ChIJ...", "osm:node/123"). The
