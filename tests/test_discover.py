@@ -1761,6 +1761,19 @@ async def test_osm_maps_spanish_business_terms():
 
 
 @pytest.mark.asyncio
+async def test_osm_maps_staffing_agency_terms():
+    provider = D.OpenStreetMap()
+    agency = ["office=employment_agency"]
+    assert provider._tags("Staffing agencies") == agency
+    assert provider._tags("hospitality staffing") == agency
+    assert provider._tags("restaurant staffing agency") == agency
+    assert provider._tags("temp agency") == agency
+    assert provider._tags("employment agencies") == agency
+    assert provider._tags("agencia de empleo") == agency
+    assert provider._tags("restaurants") == ["amenity=restaurant"]
+
+
+@pytest.mark.asyncio
 async def test_osm_maps_food_and_drink_terms():
     provider = D.OpenStreetMap()
     assert provider._tags("Seafood and fish restaurants") == ["amenity=restaurant"]

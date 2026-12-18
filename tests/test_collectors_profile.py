@@ -148,6 +148,21 @@ def test_tech_and_ads_detection():
     assert c._any(html, __import__("sellbird.collectors.profile", fromlist=["META_PIXEL"]).META_PIXEL)
 
 
+def test_staffing_ats_detected_from_apply_links():
+    c = collector()
+    html = """<a href="https://hire.myavionte.com/sonar/v2/careers/x">Apply now</a>
+              <a href="https://acme.applytojob.com/apply/abc/Banquet-Server">Jobs</a>
+              <a href="https://recruitcrm.io/apply/xyz">Join us</a>"""
+    found = c.detect_tech(html)
+    assert {"Avionte", "JazzHR", "Recruit CRM"} <= set(found)
+    assert "Bullhorn" not in found
+
+
+def test_vendor_name_in_text_is_not_an_ats():
+    html = "<p>We switched from Bullhorn and Avionte last year.</p>"
+    assert collector().detect_tech(html) == []
+
+
 def test_clean_page_has_no_false_tech():
     assert collector().detect_tech("<html><body><h1>Acme</h1></body></html>") == []
 

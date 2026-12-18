@@ -348,6 +348,20 @@ async def resolve_coordinates(state, queries: list["DiscoveryQuery"],
 
 # ── The record every provider returns ─────────────────────────────────
 
+_US_POSTAL_AT_END = re.compile(
+    r"\b(\d{5})(?:-\d{4})?\s*(?:,\s*)?(?:USA|US|United States)?\s*$", re.I)
+
+
+def postal_code_in(address: str) -> str:
+    """The US ZIP code that ends a one-line address, or "".
+
+    Only a five-digit code at the very end counts ("…, Springfield, IL
+    62701" or "…, IL 62701-1234, USA"): a street number is never one.
+    """
+    m = _US_POSTAL_AT_END.search((address or "").strip())
+    return m.group(1) if m else ""
+
+
 
 @dataclass
 class Business:
@@ -357,7 +371,8 @@ class Business:
     domain: str = ""
     website: str = ""
     phone: str = ""
-    address: str = ""
+    address: str = ""                # street address of the premises, when given
+    postal_code: str = ""
     location: str = ""
     category: str = ""
     rating: float | None = None
@@ -600,7 +615,8 @@ class DataForSEOListings(DiscoveryProvider):
             domain=normalize_domain(item.get("domain") or url),
             website=url,
             phone=item.get("phone") or "",
-            address=item.get("address") or "",
+            address=addr.get("address") or item.get("address") or "",
+            postal_code=str(addr.get("zip") or "").strip(),
             location=city,
             category=item.get("category") or "",
             rating=rating.get("value"),
@@ -769,7 +785,8 @@ class DataForSEOMaps(DataForSEOSerp):
             out.append(Business(
                 name=item.get("title") or "", raw_title=item.get("title") or "",
                 domain=domain, website=url, phone=item.get("phone") or "",
-                address=item.get("address") or "",
+                address=addr.get("address") or item.get("address") or "",
+                postal_code=str(addr.get("zip") or "").strip(),
                 location=", ".join(x for x in (addr.get("city"), addr.get("region")) if x)
                          or query.location,
                 category=item.get("category") or "",
@@ -1090,6 +1107,15 @@ class OpenStreetMap(DiscoveryProvider):
 
     # A friendly term maps to the OSM tags that actually carry those businesses.
     TAG_MAP = {
+        # Staffing and recruiting agencies. First, so "restaurant staffing
+        # agency" lands on the agency, not on every restaurant in town.
+        "staffing": ['office=employment_agency'],
+        "employment agenc": ['office=employment_agency'],
+        "temp agenc": ['office=employment_agency'],
+        "recruiting agenc": ['office=employment_agency'],
+        "recruitment agenc": ['office=employment_agency'],
+        "agencia de empleo": ['office=employment_agency'],
+        "agencia de personal": ['office=employment_agency'],
         "roof": ['craft=roofer', 'shop=roofing'],
         "plumb": ['craft=plumber'],
         "hvac": ['craft=hvac'],
@@ -1227,6 +1253,7 @@ class OpenStreetMap(DiscoveryProvider):
                 phone=tags.get("phone") or tags.get("contact:phone") or "",
                 address=" ".join(x for x in (tags.get("addr:housenumber"),
                                              tags.get("addr:street")) if x),
+                postal_code=(tags.get("addr:postcode") or "").strip(),
                 location=city or query.location,
                 category=tags.get("craft") or tags.get("shop") or tags.get("office") or "",
                 has_website=bool(site),
@@ -1417,6 +1444,7 @@ class ScavioMaps(ScavioProvider):
                 website=site,
                 phone=item.get("phone") or "",
                 address=item.get("address") or "",
+                postal_code=postal_code_in(item.get("address") or ""),
                 location=query.location,
                 category=item.get("type") or "",
                 rating=item.get("rating"),
@@ -1941,6 +1969,14 @@ async def _upsert(state, biz: Business, query: DiscoveryQuery) -> tuple[str, boo
         if existing is None and external:
             existing = await state.get_company_by_external_id(external)
     if existing:
+        # A business found again may bring what the first listing lacked
+        # (OpenStreetMap often has no address; a Google listing does).
+        try:
+            await state.fill_company_contact(
+                existing.id, address=biz.address, postal_code=biz.postal_code,
+                phone=biz.phone)
+        except Exception as e:
+            logger.debug(f"fill_company_contact failed for {existing.id}: {e}")
         return existing.id, False
 
     company = Company(
@@ -1948,6 +1984,8 @@ async def _upsert(state, biz: Business, query: DiscoveryQuery) -> tuple[str, boo
         domain=biz.domain,
         website=biz.website,
         phone=biz.phone,
+        address=biz.address,
+        postal_code=biz.postal_code,
         industry=biz.category or query.term,
         location=biz.location or query.location,
         source=f"discover:{biz.provider}",

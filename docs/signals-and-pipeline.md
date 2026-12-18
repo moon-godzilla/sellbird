@@ -4,7 +4,7 @@
 
 This is the part that makes Sellbird different from a black box, and it is deliberately not skippable.
 
-Sellbird knows how to collect **29 signals** about a business. It does not collect any of them until you say so. On first run it *proposes* the catalog; you confirm, skip, or reject each one in the dashboard or from the terminal:
+Sellbird knows how to collect **30 signals** about a business. It does not collect any of them until you say so. On first run it *proposes* the catalog; you confirm, skip, or reject each one in the dashboard or from the terminal:
 
 ```bash
 sellbird signals                       # review the catalog
@@ -26,7 +26,8 @@ Every signal shows what it is in plain language, **what it costs**, and how many
 | | `NO_ONLINE_BOOKING` | Leads have to phone in, so after-hours demand is lost. |
 | | `NO_SCHEMA_MARKUP` | A concrete, checkable SEO gap you can name in an email. |
 | | `BLOG_STALE` | Content marketing started and abandoned. |
-| | `SITE_PAGE_COUNT`, `TECH_STACK`, `BLOCKS_AI_CRAWLERS` | Size, platform, AI-search visibility. |
+| | `SITE_PAGE_COUNT`, `TECH_STACK`, `BLOCKS_AI_CRAWLERS` | Size, platform, AI-search visibility. `TECH_STACK` includes the staffing ATS behind the site's "Apply" link; when the homepage links none, the careers page is read for one. |
+| | `SOCIAL_PROFILE` | The Facebook, Instagram, LinkedIn, X, TikTok and YouTube profiles the homepage links, one row per platform. Share buttons, pixels and single posts don't count. |
 | | `HIRING_ROLE` / `OPEN_ROLES` | What they're hiring for, and how many roles are open. When their site links a Greenhouse, Lever, Ashby or Workable board, Sellbird reads that board's public feed (one request): roles matching `icp.hiring_signals` (else `icp.titles`), with department, location, posting date and the posting's URL; when the board lists none, it records "not hiring" so a closed role stops counting. Otherwise it reads the careers page. Set `hiring_signals` to the roles that mean they're buying: the `titles` fallback names who you email, so "CEO" only matches a CEO opening (never "Assistant to the CEO"), which is rarely the signal you want. |
 | | `YC_BACKED`, `ACCELERATOR`, `FUNDING_ROUND` | A startup, as its own site says: YC or another accelerator (with the batch or cohort), or a raise it announced (round, amount, date). |
 | **People** | `CONTACT_FOUND`, `DECISION_MAKER_TITLE`, `LIKELY_OWNER`, `REGISTRY_VERIFIED` | Who decides, and whether they own the place. |
@@ -153,4 +154,6 @@ Sellbird learns each company's **address pattern** and verifies one candidate, r
 
 Every address is tagged honestly: `verified` / `risky` (catch-all) / `guess` / `invalid`. **Only deliverable ones are ever sent to.** A guess is never treated as a win.
 
-> Sellbird is worth running even if you never let it send. `sellbird export` writes a sequencer-ready CSV of everything it found.
+An address can die after it was checked: people leave, and a bounce costs the sending domain. So before a first cold email, an address whose last check is older than `channels.email.reverify_after_days` (30 by default; 0 turns it off) is checked again with the same verifiers. If it is no longer deliverable, or has become a catch-all while `send_to_risky` is off, that email is cancelled and the person's grade updated. If no verifier can tell, the earlier grade stands. Follow-ups aren't re-checked.
+
+> Sellbird is worth running even if you never let it send. `sellbird export` writes a sequencer-ready CSV of everything it found. After the sequencer columns come the company's phone, street address, location and postal code (kept from the listing that found it), its social profiles, which verifier graded the address with that verifier's own answer and date, and the company and person ids, for a CRM. With company briefs on, the brief follows: summary, sectors, markets served, milestones, client types, how people apply, Spanish site, year founded and years in business, staff size, the pages it was read from, and when it was analysed and which analysis it is ([company-brief.md](company-brief.md)).

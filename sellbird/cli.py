@@ -449,6 +449,43 @@ def cmd_companies(args):
     print()
 
 
+def cmd_brief(args):
+    """Write company briefs: a sourced summary of each company, read off its site."""
+    from sellbird.brain import Brain
+    from sellbird.collectors.brief import write_briefs
+    from sellbird.config import load_config
+    from sellbird.state import StateManager
+
+    config = load_config()
+
+    async def _run():
+        state = StateManager()
+        await state.init_db()
+        ids = []
+        for domain in args.company or []:
+            company = await state.get_company_by_domain(domain.strip().lower())
+            if company is None:
+                print(f"  No company with the domain {domain}.")
+            else:
+                ids.append(company.id)
+        if args.company and not ids:
+            return 0
+        brain = Brain(state, config.brain)
+        problem = await brain.preflight()
+        if problem:
+            print(f"  The brain isn't ready: {problem}")
+            return 0
+        return await write_briefs(state, brain, config, limit=args.limit, company_ids=ids or None,
+                                  only_with_contacts=not args.all)
+
+    if not config.brief.enabled and not args.company:
+        print("\n  Company briefs are off (brief.enabled in your config). Turn them on, or name\n"
+              "  one company with --company to write its brief anyway.\n")
+        return
+    written = asyncio.run(_run())
+    print(f"\n  Company briefs written: {written}\n")
+
+
 def cmd_export(args):
     """Export the prospect list as a sequencer-ready CSV."""
     from sellbird.state import StateManager
@@ -1407,6 +1444,17 @@ def main():
     )
     sub.add_argument("--out", default="", help="Output file (default: data/exports/company-register-<date>.csv)")
     sub.set_defaults(func=cmd_companies)
+
+    # sellbird brief
+    sub = subparsers.add_parser(
+        "brief", help="Write company briefs (one Claude call each): what each company does, where, and its milestones, with sources"
+    )
+    sub.add_argument("--limit", type=int, default=20, help="Most companies to analyse this run (default 20)")
+    sub.add_argument("--company", action="append", metavar="DOMAIN",
+                     help="Analyse this company now, even if its brief is fresh (repeatable)")
+    sub.add_argument("--all", action="store_true",
+                     help="Include companies with no one to email yet (default: only those with a deliverable address)")
+    sub.set_defaults(func=cmd_brief)
 
     # sellbird gmail auth|test
     sub = subparsers.add_parser("gmail", help="Gmail provider setup")

@@ -220,7 +220,7 @@ tool answers, such as a link, goes into the drafted reply. Without a handoff, th
 
 ### Step 4: Confirm Signals
 
-Sellbird ships a catalog of 29 signals it knows how to collect, all **proposed** and
+Sellbird ships a catalog of 30 signals it knows how to collect, all **proposed** and
 none active. Nothing is prospected against until the user confirms them.
 
 Send them to `sellbird dashboard` → Set up → **Signals**, where each one shows a
@@ -354,6 +354,7 @@ Users will come back with questions and tasks. Common ones:
 - **"I have my own list"** → `sellbird import people.csv` (a header row with an `email` column; name, title, company and phone are used when present). Each address is checked like a found one, anyone on the never-email list is left out, and nobody is emailed: they land in People with the source "import". A column saying someone agreed to texts is ignored; a yes is recorded one person at a time.
 - **"Are my DNS records right?"** → the `email_records` tool, or Set up → Email records: MX, SPF, DKIM and DMARC on each sending domain with what to change. Sellbird never writes DNS; the user changes it at their domain provider.
 - **"What did you do?" / "Stop the agent"** → Set up → Your agent logs every call you make, and has a switch that cuts you off. Only the user can switch it back on; if a tool answers `agent_off`, tell them and stop.
+- **"Can the emails know more about each company?"** → Company briefs: set `brief.enabled: true` (and its `sectors`, `client_types`, `apply_channels` lists) in the config file Sellbird reads. Claude writes a short summary of each company from its own pages, every field with the page it came from, just before the first email (or in a batch with `sellbird brief`). One Claude call per company. See `docs/company-brief.md`.
 - **"I just want the prospect list"** → `sellbird export` writes a sequencer-ready CSV (verified/risky emails only; `--all` for everything). Also available as Export buttons on the dashboard's People place. Sellbird is valuable purely as a list-builder even if the user never lets it send.
 
 ---
@@ -403,6 +404,7 @@ sellbird leads [add --email ...]  # Leads that came to you; 'add' records one an
 sellbird mentions [watch TERM|check]  # Brand mentions: what was found; watch a term; search now
 sellbird social [on|off PLAYBOOK|approve|skip ID]  # Social playbooks and post drafts; posts nothing itself
 sellbird companies             # Company register CSV: every company, its fit score, and why it wasn't contacted
+sellbird brief                 # Company briefs (brief.enabled): a sourced summary of each company, one Claude call each
 sellbird gmail auth            # One-time Gmail OAuth (when provider: gmail)
 sellbird gmail test            # Verify the Gmail connection
 sellbird outbox                # Review queued emails; --approve <id> / --approve-all / --reject <id>
