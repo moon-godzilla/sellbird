@@ -108,6 +108,63 @@ TECH_FINGERPRINTS: dict[str, tuple[str, ...]] = {
     "Crelate": (r"crelate\.com",),
     "Zenople": (r"zenople\.com",),
 }
+# The ATS entries above: when the homepage links none of them, the careers
+# page (where "Apply" usually lives) is read for one.
+STAFFING_ATS = frozenset({"Avionte", "Bullhorn", "JazzHR", "Recruit CRM", "JobDiva",
+                          "CEIPAL", "Crelate", "Zenople"})
+
+# ── The business's own social profiles, as its site links them ──
+# (platform, host pattern, path pattern a profile has). Share buttons,
+# tracking pixels and embeds point at these hosts too, so the path decides.
+SOCIAL_PLATFORMS: tuple[tuple[str, str, str], ...] = (
+    ("facebook", r"(?:[a-z]+\.)?facebook\.com|fb\.com",
+     r"^/(?!sharer|share|dialog|tr\b|tr/|plugins|login|policies|privacy|help|"
+     r"events/|groups/|watch|hashtag|photo|story\.php|permalink\.php)[^/?#]+"),
+    ("instagram", r"(?:www\.)?instagram\.com",
+     r"^/(?!p/|reel/|explore|accounts|about|legal)[^/?#]+"),
+    ("linkedin", r"(?:[a-z]+\.)?linkedin\.com", r"^/(?:company|school)/[^/?#]+"),
+    ("x", r"(?:www\.)?(?:twitter|x)\.com",
+     r"^/(?!intent|share|home|search|hashtag|i/)[^/?#]+"),
+    ("tiktok", r"(?:www\.)?tiktok\.com", r"^/@[^/?#]+"),
+    ("youtube", r"(?:www\.)?youtube\.com",
+     r"^/(?:@[^/?#]+|channel/[^/?#]+|c/[^/?#]+|user/[^/?#]+)"),
+)
+
+
+def social_profiles(html: str) -> dict[str, str]:
+    """{platform: profile URL} for each social profile the page links.
+
+    The first profile link per platform wins (the header or footer icon).
+    Share buttons ("facebook.com/sharer…"), the Meta pixel
+    ("facebook.com/tr"), single posts and embeds are not profiles.
+    """
+    found: dict[str, str] = {}
+    for m in re.finditer(r'(?is)<a\b[^>]*?href=["\']([^"\']+)["\']', _strip_code(html or "")):
+        href = html_unescape(m.group(1)).strip()
+        if href.startswith("//"):
+            href = "https:" + href
+        parsed = urlparse(href)
+        if parsed.scheme not in ("http", "https"):
+            continue
+        host = (parsed.hostname or "").lower()
+        path = parsed.path or "/"
+        for platform, host_re, path_re in SOCIAL_PLATFORMS:
+            if platform in found:
+                continue
+            if re.fullmatch(host_re, host) and re.match(path_re, path, re.I):
+                clean_host = "www." + host.removeprefix("www.").removeprefix("m.") \
+                    if platform in ("facebook", "linkedin", "instagram", "youtube") else host
+                url = f"https://{clean_host}{path.rstrip('/')}"
+                if platform == "facebook" and path.endswith("profile.php") and parsed.query:
+                    # A page without a vanity name is only its numeric id.
+                    m_id = re.search(r"(?:^|&)id=(\d+)", parsed.query)
+                    if not m_id:
+                        continue
+                    url += f"?id={m_id.group(1)}"
+                found[platform] = url
+                break
+    return found
+
 
 GOOGLE_ADS = (r"googleadservices\.com", r"gtag/js\?id=AW-", r"google_conversion",
               r"googletagmanager\.com/gtag/js\?id=AW-")
@@ -870,6 +927,9 @@ class ProfileCollector:
         # Hosts that answered with a bot challenge (SiteGround's 202,
         # Cloudflare's "Just a moment...") rather than a page.
         self.challenged: set[str] = set()
+        # One careers page per site per run: the ATS check and the open-roles
+        # check both want it, and neither should fetch it twice.
+        self._careers: dict[str, tuple[str, str]] = {}
 
     def wants(self, code: str) -> bool:
         return code in self.confirmed
@@ -932,7 +992,13 @@ class ProfileCollector:
 
     async def _careers_page(self, site: str, home: str, domain: str) -> tuple[str, str]:
         """(url, html) of the careers page: the homepage's own link to it
-        (same domain or a subdomain), else the first common path that exists."""
+        (same domain or a subdomain), else the first common path that exists.
+        Fetched once per site; later calls get the same answer."""
+        if site not in self._careers:
+            self._careers[site] = await self._find_careers_page(site, home, domain)
+        return self._careers[site]
+
+    async def _find_careers_page(self, site: str, home: str, domain: str) -> tuple[str, str]:
         for link in re.finditer(r'(?is)<a\b[^>]*href=["\']([^"\'#]+)["\'][^>]*>(.*?)</a>',
                                 _strip_code(home)):
             url = urljoin(site + "/", link.group(1).strip())
@@ -1177,6 +1243,21 @@ class ProfileCollector:
         tech = self.detect_tech(home)
         if tech:
             add("TECH_STACK", text=", ".join(tech))
+        # Most agencies link their ATS from the careers page, not the
+        # homepage: read it there when the homepage names none.
+        if self.wants("TECH_STACK") and not STAFFING_ATS & set(tech):
+            try:
+                curl, chtml = await self._careers_page(site, home, domain)
+            except Exception as e:
+                logger.info(f"profile: {domain} careers page unread: {type(e).__name__}: {e}")
+                curl, chtml = "", ""
+            ats = sorted(STAFFING_ATS & set(self.detect_tech(chtml))) if chtml else []
+            if ats:
+                add("TECH_STACK", text=", ".join(ats), url=curl)
+
+        # Social profiles the business links from its own homepage.
+        for platform, profile_url in social_profiles(home).items():
+            add("SOCIAL_PROFILE", text=platform, url=profile_url)
 
         # Structured data gap
         has_schema = bool(re.search(r'application/ld\+json', home, re.I)

@@ -270,7 +270,8 @@ def build_server(client_factory: Callable[[], CoreClient] = default_client, *,
 
     @server.tool()
     async def company_profile(company_id: str) -> dict:
-        """What Sellbird read off one company's website: its signals and profile."""
+        """What Sellbird read off one company's website: its signals and profile, and
+        its brief (summary, markets, milestones..., each with the page it came from)."""
         return await read(f"/api/companies/{quote(company_id, safe='')}/profile")
 
     @server.tool()

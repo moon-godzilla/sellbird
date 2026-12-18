@@ -1031,7 +1031,17 @@ async def get_company_profile(company_id: str):
         register = next(iter(await build_register(query_db, load_config(), company_id)), {})
     except Exception as e:
         logger.warning(f"Company profile register unavailable: {e}")
-    return {"company": rows[0], "register": register, "observations": observations}
+    brief = None
+    briefs = await query_db("SELECT * FROM company_briefs WHERE company_id = ?", (company_id,))
+    if briefs:
+        brief = dict(briefs[0])
+        for key, empty in (("brief", {}), ("sources", [])):
+            try:
+                brief[key] = json.loads(brief.get(key) or "null") or empty
+            except (TypeError, ValueError):
+                brief[key] = empty
+    return {"company": rows[0], "register": register, "observations": observations,
+            "brief": brief}
 
 
 @app.get("/api/companies/{company_id}/contacts")

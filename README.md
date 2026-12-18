@@ -73,8 +73,9 @@ Sellbird is a pipeline you can run end to end, or stop at any step.
 |---|---|---|
 | **Find companies** | Searches for businesses that match your customer: free on OpenStreetMap, or on a paid source you pick. Every paid search shows its cost before it runs. | [Discovery](docs/signals-and-pipeline.md#1-discover--who-exists) |
 | **Learn why they'd buy** | Reads each company's own website for the buying signals you confirmed, like no online booking, ads running or a role they're hiring for. No model calls, no cost. | [Signals](docs/signals-and-pipeline.md) |
+| **Brief each company** | Optional, one Claude call per company: a short summary of what it does, where, and its milestones, read off its own pages, every fact with the page it came from. The emails use it. | [Company briefs](docs/company-brief.md) |
 | **Find who decides** | Finds the owner or manager named on the company's own pages, two people per company at most. | [Enrich](docs/signals-and-pipeline.md#3-enrich--who-decides) |
-| **Check the address** | Learns the company's email pattern and verifies one address. Every address is marked verified, risky, guess or invalid, and only deliverable ones are ever sent to. | [Verify](docs/signals-and-pipeline.md#4-verify--can-you-reach-them) |
+| **Check the address** | Learns the company's email pattern and verifies one address. Every address is marked verified, risky, guess or invalid, and only deliverable ones are ever sent to. An old check is redone before the first email. | [Verify](docs/signals-and-pipeline.md#4-verify--can-you-reach-them) |
 | **Write and send** | Writes a short sequence for each person from what it found, then sends from your Gmail, Microsoft 365 or SMTP mailbox inside your daily limit and their office hours. | [Sending](docs/approval-and-sending.md) |
 | **Handle replies** | Reads every reply, drafts an answer, sets auto-replies aside, honours opt-outs at once, and hands you anything it shouldn't answer alone. | [Dashboard](docs/dashboard.md) |
 
@@ -232,7 +233,7 @@ database, the logs and the dashboard token.
 | Guide | What's in it |
 |---|---|
 | [How Sellbird works](docs/how-it-works.md) | The heartbeat loop, the subscription budget, project structure and the ideas behind it |
-| [Signals and the prospecting pipeline](docs/signals-and-pipeline.md) | The 29 signals, cohorts, and the discover, profile, enrich and verify stages |
+| [Signals and the prospecting pipeline](docs/signals-and-pipeline.md) | The 30 signals, cohorts, and the discover, profile, enrich and verify stages |
 | [Skills and sub-agents](docs/skills-and-agents.md) | The editable sales playbooks and which agent uses which |
 | [Approval and sending](docs/approval-and-sending.md) | The Outbox, autopilot, office hours and email signatures |
 | [The dashboard and the data](docs/dashboard.md) | Every screen, how sign-in works, and how the data is stored |

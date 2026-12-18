@@ -59,6 +59,8 @@ channels:
     # min_write_score: 60       # only write for prospects Scout scored at
     #                           # least this (0-100); 0 or unset = everyone
     max_bounce_rate: 0.05       # pause all sending if bounces exceed this
+    reverify_after_days: 30     # check an address again before its first email
+    #                           # when its last check is older; 0 = never
     # New sending domain? Set start_date to the day your warmup service went
     # on: no cold email for min_days, then the cold cap climbs from
     # start_sends by daily_increase a day up to max_daily_sends. Replies are
@@ -100,6 +102,18 @@ channels:
     enabled: false             # explicit opt-in; credentials alone do not enable it
     max_daily_connections: 20
     max_daily_messages: 10
+
+# Company briefs: a short summary of each company read off its own site by
+# Claude (one call per company), every field with the page it came from. The
+# Writer uses it to personalize, and `sellbird export` carries it. Off by
+# default. See docs/company-brief.md.
+brief:
+  enabled: false
+  sectors: []                   # e.g. ["Events", "Hotels", "Warehouse"]; Claude picks only from these
+  client_types: []              # e.g. ["Hotels", "Venues", "Offices"]
+  apply_channels: []            # for employers: e.g. ["Web Form", "ATS", "Text"]
+  stale_days: 90                # analyse again after this many days
+  max_pages: 6                  # pages read per company, homepage included
 
 usage:
   max_daily_claude_percent: 80

@@ -387,6 +387,19 @@ class Writer:
             return []
         return await site_facts(getattr(self, "state", None), company_id)
 
+    async def _brief_facts(self, company_id) -> list[str]:
+        """The company brief's fact lines (brief.enabled writes one first
+        when the company has none, or only a stale one)."""
+        if not company_id or not hasattr(getattr(self, "state", None), "get_company_brief"):
+            return []
+        from sellbird.collectors.brief import brief_facts, ensure_brief
+        try:
+            record = await ensure_brief(self.state, self.brain, self.config, company_id)
+        except Exception as e:
+            logger.debug(f"Writer: no company brief for {company_id}: {e}")
+            return []
+        return brief_facts(record)
+
     async def _has_tip_basis(self, prospect) -> bool:
         """Does the Writer have something concrete to build its one tip on?
 
@@ -587,6 +600,7 @@ class Writer:
                     f"- Signal ({signal.get('type', 'signal')}): {signal.get('detail', '')}"
                 )
         facts.extend(await self._site_facts(prospect.company_id))
+        facts.extend(await self._brief_facts(prospect.company_id))
         if prospect.personalization_notes:
             facts.append(f"- Research notes: {prospect.personalization_notes}")
         startup = await self._startup(prospect.company_id)

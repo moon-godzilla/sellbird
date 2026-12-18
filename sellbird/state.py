@@ -679,6 +679,27 @@ MIGRATIONS: list[str] = [
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, approved_at TIMESTAMP, posted_at TIMESTAMP);
     CREATE INDEX IF NOT EXISTS idx_social_posts_status ON social_posts(status, created_at);
     """,
+    # ── v24: the office address, and which verifier graded each address ──
+    # Discovery read a street address and postal code from every listings
+    # provider and kept neither. email_verifications keeps the verifier's own
+    # answer behind each graded address (who checked it, what it said, when),
+    # which the graded email_status alone cannot tell a CRM.
+    """
+    ALTER TABLE companies ADD COLUMN address TEXT DEFAULT '';
+    ALTER TABLE companies ADD COLUMN postal_code TEXT DEFAULT '';
+    CREATE TABLE IF NOT EXISTS email_verifications (email TEXT PRIMARY KEY,
+      status TEXT DEFAULT '', verifier TEXT DEFAULT '', result TEXT DEFAULT '',
+      verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+    """,
+    # ── v25: the company brief ──
+    # A short summary of each company, read off its own site, every field
+    # with the page it came from. One row per company; writing it again
+    # replaces the row and counts one more analysis (version).
+    """
+    CREATE TABLE IF NOT EXISTS company_briefs (company_id TEXT PRIMARY KEY,
+      brief TEXT DEFAULT '{}', sources TEXT DEFAULT '[]', version INTEGER DEFAULT 1,
+      model TEXT DEFAULT '', analyzed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -786,14 +807,16 @@ class StateManager:
             cursor = await db.execute(
                 """INSERT OR IGNORE INTO companies
                    (id, name, domain, website, description, industry,
-                    company_size, location, phone, source, source_url,
+                    company_size, location, phone, address, postal_code,
+                    source, source_url,
                     external_id, notes, tech_stack_json, signals_json,
                     created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     company.id, company.name, company.domain, company.website,
                     company.description, company.industry, company.company_size,
-                    company.location, company.phone, company.source,
+                    company.location, company.phone, company.address,
+                    company.postal_code, company.source,
                     company.source_url, company.external_id, company.notes,
                     json.dumps(company.tech_stack), json.dumps(company.signals),
                     company.created_at.isoformat(),
@@ -2919,6 +2942,132 @@ class StateManager:
                 (company_id,),
             )
             await db.commit()
+
+    async def fill_company_contact(self, company_id: str, *, address: str = "",
+                                   postal_code: str = "", phone: str = "") -> bool:
+        """Fill a known company's empty address, postal code or phone.
+
+        Only empty fields are written: a value already recorded (or typed by
+        the user) is never overwritten by a later listing. Returns whether
+        anything changed.
+        """
+        changed = False
+        async with self._connect() as db:
+            for column, value in (("address", address), ("postal_code", postal_code),
+                                  ("phone", phone)):
+                value = (value or "").strip()
+                if not value:
+                    continue
+                cursor = await db.execute(
+                    f"UPDATE companies SET {column} = ?, updated_at = CURRENT_TIMESTAMP "
+                    f"WHERE id = ? AND COALESCE({column}, '') = ''",
+                    (value, company_id),
+                )
+                changed = changed or cursor.rowcount > 0
+            await db.commit()
+        return changed
+
+    async def record_email_verification(self, email: str, status: str,
+                                        verifier: str, result: str) -> None:
+        """Keep the verifier's own answer behind one graded address.
+
+        The latest check wins: re-verifying an address replaces the row.
+        """
+        email = (email or "").strip().lower()
+        if not email or not verifier:
+            return
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO email_verifications (email, status, verifier, result, verified_at)
+                   VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(email) DO UPDATE SET status = excluded.status,
+                     verifier = excluded.verifier, result = excluded.result,
+                     verified_at = excluded.verified_at""",
+                (email, status or "", verifier, result or ""),
+            )
+            await db.commit()
+
+    async def email_verifications(self, emails: list[str]) -> dict[str, dict]:
+        """The recorded verification for each address that has one."""
+        wanted = sorted({(e or "").strip().lower() for e in emails if e})
+        if not wanted:
+            return {}
+        out: dict[str, dict] = {}
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            for start in range(0, len(wanted), 500):
+                chunk = wanted[start:start + 500]
+                marks = ",".join("?" for _ in chunk)
+                async with db.execute(
+                    f"SELECT * FROM email_verifications WHERE email IN ({marks})", chunk,
+                ) as cursor:
+                    for row in await cursor.fetchall():
+                        out[row["email"]] = dict(row)
+        return out
+
+    async def save_company_brief(self, company_id: str, brief: dict,
+                                 sources: list[str], model: str = "") -> int:
+        """Store a company's brief; return its analysis version (1 for the
+        first, one more each time it is written again)."""
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO company_briefs (company_id, brief, sources, version, model, analyzed_at)
+                   VALUES (?, ?, ?, 1, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(company_id) DO UPDATE SET brief = excluded.brief,
+                     sources = excluded.sources, model = excluded.model,
+                     version = company_briefs.version + 1,
+                     analyzed_at = excluded.analyzed_at""",
+                (company_id, json.dumps(brief), json.dumps(list(sources)), model or ""),
+            )
+            await db.commit()
+            async with db.execute(
+                "SELECT version FROM company_briefs WHERE company_id = ?", (company_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        return int(row[0]) if row else 1
+
+    async def get_company_brief(self, company_id: str) -> dict | None:
+        """{"brief", "sources", "version", "model", "analyzed_at"}, or None."""
+        if not company_id:
+            return None
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM company_briefs WHERE company_id = ?", (company_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        for key, empty in (("brief", {}), ("sources", [])):
+            try:
+                out[key] = json.loads(out.get(key) or "null") or empty
+            except (TypeError, ValueError):
+                out[key] = empty
+        return out
+
+    async def companies_needing_brief(self, limit: int = 20, stale_days: int = 90,
+                                      only_with_contacts: bool = True) -> list[dict]:
+        """Companies with a website and no brief, or a brief older than
+        ``stale_days``. By default only those with someone Sellbird could
+        email (a verified or catch-all address): a brief costs a Claude
+        call, so it is spent on companies about to be written to."""
+        contacts = (
+            " AND EXISTS (SELECT 1 FROM prospects p WHERE p.company_id = c.id"
+            " AND p.email_status IN ('verified', 'risky'))" if only_with_contacts else "")
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                f"""SELECT c.* FROM companies c
+                    LEFT JOIN company_briefs b ON b.company_id = c.id
+                    WHERE COALESCE(c.domain, '') != ''
+                      AND (b.company_id IS NULL
+                           OR b.analyzed_at < datetime('now', ?)){contacts}
+                    ORDER BY b.analyzed_at IS NOT NULL, b.analyzed_at, c.created_at
+                    LIMIT ?""",
+                (f"-{int(stale_days)} days", int(limit)),
+            ) as cursor:
+                return [dict(r) for r in await cursor.fetchall()]
 
     async def rename_company(self, company_id: str, name: str):
         """Set a company's name, and the copy each of its prospects carries."""

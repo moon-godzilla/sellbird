@@ -80,6 +80,26 @@ SENDABLE_STATUSES = {"new", "queued"}
 # or "invalid" address — that bounces and burns the sending domain.
 SENDABLE_EMAIL_STATUSES = {"verified"}
 SENDABLE_EMAIL_STATUSES_WITH_RISKY = {"verified", "risky"}
+# Why a first email was stopped by its address's re-check.
+REVERIFY_INVALID = "address checked again before the first email: no longer deliverable"
+REVERIFY_RISKY = ("address checked again before the first email: now a catch-all "
+                  "(send_to_risky is off)")
+
+
+def _older_than(when, days: int) -> bool:
+    """True when ``when`` (a datetime or a stored UTC timestamp) is more
+    than ``days`` old, or missing or unreadable."""
+    if when is None or when == "":
+        return True
+    if isinstance(when, datetime):
+        stamp = when.replace(tzinfo=None) if when.tzinfo is None else \
+            when.astimezone(timezone.utc).replace(tzinfo=None)
+    else:
+        try:
+            stamp = datetime.fromisoformat(str(when).replace("Z", "").replace("T", " ").split(".")[0])
+        except ValueError:
+            return True
+    return stamp < datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
 
 
 def _utcnow() -> datetime:
@@ -882,6 +902,45 @@ class Sender:
                 return verdict
         return None
 
+    async def _reverify(self, item: dict, prospect, allow_risky: bool) -> tuple[str, str] | None:
+        """Check a first email's address again when its last check is older
+        than ``reverify_after_days`` (with no recorded check, the person's
+        record date counts). Returns (status, error) to stop the email, or
+        None to let it go on. An inconclusive check keeps the earlier grade."""
+        days = int(getattr(self.config.channels.email, "reverify_after_days", 0) or 0)
+        if not days or prospect is None or not hasattr(self.state, "email_verifications"):
+            return None
+        email = (item.get("to_email") or "").strip().lower()
+        if not email:
+            return None
+        try:
+            records = await self.state.email_verifications([email])
+        except Exception as e:
+            logger.debug(f"Sender: verification record unreadable for {email}: {e}")
+            return None
+        record = records.get(email) if isinstance(records, dict) else None
+        checked = record.get("verified_at") if record else getattr(prospect, "created_at", None)
+        if record is None and not isinstance(checked, datetime):
+            return None     # no date to go by
+        if not _older_than(checked, days):
+            return None
+        from sellbird.integrations.email_finder import reverify_address
+        try:
+            status = await reverify_address(email, self.env, self.state)
+        except Exception as e:
+            logger.info(f"Sender: re-check of {email} failed ({e}); keeping its earlier grade.")
+            return None
+        if status is None:
+            return None
+        if status != (prospect.email_status or ""):
+            await self.state.update_prospect_email(prospect.id, email, status)
+            prospect.email_status = status
+        if status == "invalid":
+            return "cancelled", REVERIFY_INVALID
+        if status == "risky" and not allow_risky:
+            return "cancelled", REVERIFY_RISKY
+        return None
+
     async def _drain_due(self):
         """Send due, approved outbox items through the provider."""
         if self.precleared is None:
@@ -1040,6 +1099,15 @@ class Sender:
                         window)):
                 outside_window += 1
                 continue
+
+            # An address checked long ago is checked again before its first
+            # cold email (channels.email.reverify_after_days).
+            if item["kind"] == "sequence" and item.get("step") == 1:
+                stale = await self._reverify(item, prospect, allow_risky)
+                if stale:
+                    await self.state.update_outbox_item(
+                        item["id"], status=stale[0], error=stale[1])
+                    continue
 
             # Optional compliance check (compliance.precleared): one per
             # address, before the first cold email. Replies are never checked.

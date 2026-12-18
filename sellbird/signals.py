@@ -182,6 +182,21 @@ SIGNAL_CATALOG: list[dict] = [
         "confidence_floor": 0.0,
     },
     {
+        "code": "SOCIAL_PROFILE",
+        "label": "Social profiles",
+        "description": (
+            "The business's own Facebook, Instagram, LinkedIn, X, TikTok or "
+            "YouTube profile, as its homepage links it. One row per platform, "
+            "with the profile's address. The Facebook page is also how to "
+            "check Meta's Ad Library for ads they run."
+        ),
+        "category": "profile",
+        "value_type": "text",
+        "collector": "profile",
+        "cost_note": "free (homepage HTML)",
+        "confidence_floor": 0.0,
+    },
+    {
         "code": "NO_SCHEMA_MARKUP",
         "label": "Missing structured data",
         "description": "No JSON-LD schema markup. A concrete, checkable SEO gap you can name in an email.",
